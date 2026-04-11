@@ -3,6 +3,10 @@
 # time: 2026/04/10
 # GA4 integration: A/B test tracking for Data Studio (Version A)
 
+# Task: Please upload a dataset and create one visualization using the app.
+# To avoid confounding effects unrelated to the experimental task,
+# we removed the unrelated panel from both Version A and Version B.
+
 import sys
 from pathlib import Path
 import os
@@ -361,10 +365,6 @@ with ui.navset_tab():
                                 sendABEvent('ab_source_selected', {
                                     source_type: e.target.value
                                 });
-                                // Track "upload_clicked" when user picks upload
-                                if (e.target.value === 'upload') {
-                                    sendABEvent('ab_upload_clicked');
-                                }
                             }
                         });
                     """)
@@ -403,6 +403,14 @@ with ui.navset_tab():
                             accept=[".csv", ".xlsx", ".json", ".rds"],
                             multiple=False
                         )
+
+                        ui.tags.script("""
+                            document.addEventListener('change', function(e) {
+                                if (e.target && e.target.id === 'file_upload') {
+                                    sendABEvent('ab_upload_clicked', { source_type: 'upload' });
+                                }
+                            });
+                        """)
 
             with ui.div():
                 with ui.card(class_="status-card"):
@@ -616,30 +624,33 @@ with ui.navset_tab():
 
                 @render.ui
                 def x_var_ui():
-                    choices = dropdown_choices.get()
-                    plot_type = input.plot_type()
-                    cols = choices["all"] if plot_type == "bar" else choices["numeric"]
+                    choices=dropdown_choices.get()
+                    plot_type=input.plot_type()
+                    cols=choices["all"] if plot_type=="bar" else choices["numeric"]
                     if not cols:
                         return ui.input_select("x_var", "X variable", choices={"": "No data loaded"}, selected="")
                     try:
-                        current_x = input.x_var()
-                        selected_x = current_x if current_x in cols else cols[0]
+                        current_x=input.x_var()
+                        selected_x=current_x if current_x in cols else cols[0]
                     except:
-                        selected_x = cols[0]
+                        selected_x=cols[0]
                     return ui.input_select("x_var", "X variable", choices={c: c for c in cols}, selected=selected_x)
+
 
                 @render.ui
                 def y_var_ui():
-                    choices = dropdown_choices.get()
-                    cols = choices["numeric"]
+                    choices=dropdown_choices.get()
+                    cols=choices["numeric"]
                     if not cols:
                         return ui.input_select("y_var", "Y variable", choices={"": "No data loaded"}, selected="")
                     try:
-                        current_y = input.y_var()
-                        selected_y = current_y if current_y in cols else cols[0]
+                        current_y=input.y_var()
+                        selected_y=current_y if current_y in cols else cols[0]
                     except:
-                        selected_y = cols[0]
+                        selected_y=cols[0]
                     return ui.input_select("y_var", "Y variable", choices={c: c for c in cols}, selected=selected_y)
+
+            ui.input_action_button("generate_plot", "Generate plot")
 
         ui.br()
 
@@ -647,27 +658,29 @@ with ui.navset_tab():
         with ui.card(class_="content-card"):
             ui.div("Plot Output", class_="status-title")
 
+
             @render.plot
+            @reactive.event(input.generate_plot)
             def eda_plot():
-                df = current_df.get()
-                fig, ax = plt.subplots(figsize=(8, 5))
+                df=current_df.get()
+                fig, ax=plt.subplots(figsize=(8, 5))
 
                 if df.empty:
                     ax.text(0.5, 0.5, "No data loaded", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                plot_type = input.plot_type()
-                x_var = input.x_var()
+                plot_type=input.plot_type()
+                x_var=input.x_var()
 
                 try:
-                    if plot_type == "scatter":
-                        y_var = input.y_var()
+                    if plot_type=="scatter":
+                        y_var=input.y_var()
                         if x_var not in df.columns or y_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select valid X and Y variables.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-                        plot_df = df[[x_var, y_var]].dropna()
+                        plot_df=df[[x_var, y_var]].dropna()
                         if plot_df.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
@@ -677,12 +690,12 @@ with ui.navset_tab():
                         ax.set_ylabel(y_var)
                         ax.set_title(f"{y_var} vs {x_var}")
 
-                    elif plot_type == "hist":
+                    elif plot_type=="hist":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-                        series = df[x_var].dropna()
+                        series=df[x_var].dropna()
                         if series.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
@@ -691,12 +704,12 @@ with ui.navset_tab():
                         ax.set_xlabel(x_var)
                         ax.set_title(f"Histogram of {x_var}")
 
-                    elif plot_type == "box":
+                    elif plot_type=="box":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-                        series = df[x_var].dropna()
+                        series=df[x_var].dropna()
                         if series.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
@@ -705,12 +718,12 @@ with ui.navset_tab():
                         ax.set_title(f"Box Plot of {x_var}")
                         ax.set_xticklabels([x_var])
 
-                    elif plot_type == "bar":
+                    elif plot_type=="bar":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-                        counts = df[x_var].astype(str).value_counts(dropna=False).head(10)
+                        counts=df[x_var].astype(str).value_counts(dropna=False).head(10)
                         if counts.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
@@ -726,21 +739,61 @@ with ui.navset_tab():
 
                 return fig
 
-            # GA4: Track visualization_created
-            # Fires whenever eda_plot renders with real data
+
             @render.ui
-            def viz_created_tracker():
-                df = current_df.get()
+            @reactive.event(input.generate_plot)
+            def viz_and_completion_tracker():
+                df=current_df.get()
                 if df.empty:
                     return ui.div()
+
                 try:
-                    plot_type = input.plot_type()
-                    x_var = input.x_var()
+                    plot_type=input.plot_type()
+                    x_var=input.x_var()
                 except:
                     return ui.div()
-                return ga_event_script(
-                    "ab_visualization_created",
-                    {"plot_type": plot_type, "x_var": x_var}
+
+                ok=False
+
+                try:
+                    if plot_type=="scatter":
+                        y_var=input.y_var()
+                        if x_var in df.columns and y_var in df.columns:
+                            plot_df=df[[x_var, y_var]].dropna()
+                            ok=not plot_df.empty
+
+                    elif plot_type in ["hist", "box"]:
+                        if x_var in df.columns:
+                            series=df[x_var].dropna()
+                            ok=not series.empty
+
+                    elif plot_type=="bar":
+                        if x_var in df.columns:
+                            counts=df[x_var].astype(str).value_counts(dropna=False).head(10)
+                            ok=not counts.empty
+
+                except:
+                    ok=False
+
+                if not ok:
+                    return ui.div()
+
+                return ui.div(
+                    ga_event_script(
+                        "ab_visualization_created",
+                        {"plot_type": plot_type, "x_var": x_var}
+                    ),
+                    ui.tags.script("""
+                        (function() {
+                            if (!sessionStorage.getItem('ab_completed')) {
+                                sessionStorage.setItem('ab_completed', '1');
+                                var elapsed = Math.round((Date.now() - AB_ENTRY_TIME) / 1000);
+                                sendABEvent('ab_task_completed', {
+                                    time_to_completion_sec: elapsed
+                                });
+                            }
+                        })();
+                    """)
                 )
 
         ui.br()
@@ -815,34 +868,6 @@ with ui.navset_tab():
                 return fig
 
         ui.br()
-
-        # GA4: Track task completion (reached bottom of EDA page)
-        # We define "completion" as: data loaded + at least one viz rendered.
-        # A small invisible div fires the event when this state is first reached.
-        @render.ui
-        def task_completion_tracker():
-            df = current_df.get()
-            if df.empty:
-                return ui.div()
-            try:
-                plot_type = input.plot_type()
-            except:
-                return ui.div()
-
-            # Calculate time_to_completion in the browser using entry_time
-            return ui.tags.script("""
-                (function() {
-                    var now = Date.now();
-                    var elapsed = Math.round((now - AB_ENTRY_TIME) / 1000);
-                    // Only fire once per session
-                    if (!sessionStorage.getItem('ab_completed')) {
-                        sessionStorage.setItem('ab_completed', '1');
-                        sendABEvent('ab_task_completed', {
-                            time_to_completion_sec: elapsed
-                        });
-                    }
-                })();
-            """)
 
 
 #

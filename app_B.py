@@ -3,6 +3,10 @@
 # time: 2026/04/10
 # GA4 integration: A/B test tracking for Data Studio (Version B)
 
+# Task: Please upload a dataset and create one visualization using the app.
+# To avoid confounding effects unrelated to the experimental task,
+# we removed the unrelated panel from both Version A and Version B.
+
 from pathlib import Path
 import os
 import numpy as np
@@ -14,7 +18,7 @@ from shiny import ui as ui_core
 from shiny.express import input, render, ui
 
 
-GA4_MEASUREMENT_ID = "G-CJCEK0X1HM"   # <-- 替换为你的 GA4 ID
+GA4_MEASUREMENT_ID = "G-CJCEK0X1HM"
 AB_GROUP = "B"
 
 ui.tags.head(
@@ -651,11 +655,9 @@ with ui.navset_bar(
             ui.div("User Guide", class_="section-title")
             ui.markdown(
                 """
-                1. **Data Upload**: Load sample data or upload your file.
-                2. **Cleaning**: Choose a mode on the left, then apply preprocessing.
-                3. **Feature Engineering**: Add or transform columns interactively.
-                4. **EDA**: Configure plots and filters, then inspect output.
-                5. **Export**: Download the current processed dataset.
+                1. **Data Upload**: Load a sample dataset or upload your own file.
+                2. **EDA**: Select a plot type and variables, then click **Generate plot** to create a visualization.
+                3. **Export**: Download the processed dataset when you are done.
                 """
             )
 
@@ -738,187 +740,6 @@ with ui.navset_bar(
                                     return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="220px")
                                 return render.DataGrid(df.head(15), width="100%", height="220px")
 
-    # Cleaning
-    with ui.nav_panel("Cleaning"):
-        with ui.layout_columns(col_widths=(4, 8)):
-            with ui.card(class_="left-tools"):
-                ui.div("Cleaning & Preprocessing", class_="section-title")
-                ui.input_radio_buttons(
-                    "cleaning_mode",
-                    None,
-                    choices={
-                        "missing": "Missing",
-                        "dup": "Duplicates",
-                        "outlier": "Outliers",
-                        "scaling": "Scaling",
-                        "encoding": "Encoding",
-                        "dtype": "Data Types",
-                    },
-                    selected="missing",
-                    inline=True,
-                )
-                with ui.div(class_="mode-content"):
-                    with ui.panel_conditional("input.cleaning_mode == 'missing'"):
-                        ui.input_select(
-                            "missing_method",
-                            "Method",
-                            {
-                                "drop_rows": "Drop rows",
-                                "drop_cols": "Drop columns",
-                                "mean": "Mean imputation",
-                                "median": "Median imputation",
-                                "mode": "Mode imputation",
-                                "constant": "Constant value",
-                            },
-                            selected="mean",
-                        )
-                        ui.input_text("constant_value", "Fill value", "0")
-                        ui.input_selectize("missing_columns", "Columns (optional)", [], multiple=True)
-                        ui.input_action_button("apply_missing", "Apply")
-
-                    with ui.panel_conditional("input.cleaning_mode == 'dup'"):
-                        ui.input_action_button("remove_duplicates", "Remove duplicates")
-
-                    with ui.panel_conditional("input.cleaning_mode == 'outlier'"):
-                        ui.input_select("outlier_col", "Column", choices={})
-                        ui.input_select("outlier_method", "Method", {"iqr": "IQR", "zscore": "Z-score"}, selected="iqr")
-                        ui.input_numeric("outlier_threshold", "Threshold", value=1.5, min=0.1, step=0.1)
-                        ui.input_action_button("apply_outlier", "Filter outliers")
-
-                    with ui.panel_conditional("input.cleaning_mode == 'scaling'"):
-                        ui.input_selectize("scale_cols", "Columns", [], multiple=True)
-                        ui.input_select("scale_method", "Method", {"standard": "Standardization", "minmax": "Min-Max"}, selected="standard")
-                        ui.input_action_button("apply_scaling", "Apply scaling")
-
-                    with ui.panel_conditional("input.cleaning_mode == 'encoding'"):
-                        ui.input_selectize("encode_cols", "Columns", [], multiple=True)
-                        ui.input_select("encode_method", "Method", {"onehot": "One-Hot", "label": "Label Encoding"}, selected="onehot")
-                        ui.input_action_button("apply_encoding", "Apply encoding")
-
-                    with ui.panel_conditional("input.cleaning_mode == 'dtype'"):
-                        ui.input_select("dtype_col", "Column", choices={})
-                        ui.input_select("dtype_target", "Target Type", {"numeric": "Numeric", "string": "String", "datetime": "Datetime"}, selected="string")
-                        ui.input_action_button("apply_dtype", "Convert")
-
-                ui.input_action_button("reset_data", "Reset data", class_="mt-2")
-
-            with ui.div():
-                with ui.layout_columns(col_widths=(6, 6)):
-                    with ui.card(class_="small-card"):
-                        ui.div("Operation Feedback", class_="section-title")
-                        @render.ui
-                        def cleaning_feedback_ui():
-                            return status_box(cleaning_status.get())
-                    with ui.card(class_="small-empty"):
-                        ui.div("Operation History", class_="section-title")
-                        @render.ui
-                        def operation_history_table():
-                            logs = operation_log.get()
-                            if not logs:
-                                return ui.div("No operations yet", class_="alert alert-secondary")
-                            rows = "".join(f"<tr><td>{i}</td><td>{msg}</td></tr>" for i, msg in enumerate(logs, start=1))
-                            return ui.HTML(
-                                f"""
-                                <table class="history-table">
-                                  <thead><tr><th>Step</th><th>History</th></tr></thead>
-                                  <tbody>{rows}</tbody>
-                                </table>
-                                """
-                            )
-                with ui.card(class_="dense-grid"):
-                    ui.div("Processed Data Preview", class_="section-title")
-                    @render.data_frame
-                    def cleaning_preview():
-                        df = current_df.get()
-                        if df.empty:
-                            return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="200px")
-                        return render.DataGrid(df.head(8), width="100%", height="200px")
-
-    # Feature Engineering
-    with ui.nav_panel("Feature Engineering"):
-        with ui.layout_columns(col_widths=(4, 8)):
-            with ui.card(class_="left-tools"):
-                ui.div("Feature Engineering", class_="section-title")
-                ui.input_radio_buttons(
-                    "fe_mode",
-                    None,
-                    choices={"expr": "Expression", "transform": "Transform", "dt": "Datetime", "drop": "Drop Cols"},
-                    selected="expr",
-                    inline=True,
-                )
-                with ui.div(class_="mode-content"):
-                    with ui.panel_conditional("input.fe_mode == 'expr'"):
-                        ui.input_text("fe_expr", "Expression", "")
-                        ui.input_text("fe_new_col", "New column name", "")
-                        ui.input_action_button("apply_expr", "Create feature")
-
-                    with ui.panel_conditional("input.fe_mode == 'transform'"):
-                        ui.input_select("fe_column", "Column", choices={})
-                        ui.input_select(
-                            "fe_transformation",
-                            "Method",
-                            {
-                                "log": "Log",
-                                "square": "Square",
-                                "sqrt": "Square Root",
-                                "abs": "Absolute",
-                                "bin": "Binning",
-                            },
-                            selected="log",
-                        )
-                        ui.input_slider("fe_bins", "Bins", min=2, max=10, value=4)
-                        ui.input_action_button("apply_fe", "Apply transform")
-
-                    with ui.panel_conditional("input.fe_mode == 'dt'"):
-                        ui.input_select("datetime_col", "Datetime column", choices={})
-                        ui.input_select(
-                            "datetime_part",
-                            "Extract",
-                            {"year": "Year", "month": "Month", "day": "Day", "weekday": "Weekday", "quarter": "Quarter"},
-                            selected="year",
-                        )
-                        ui.input_action_button("apply_datetime_extract", "Extract")
-
-                    with ui.panel_conditional("input.fe_mode == 'drop'"):
-                        ui.input_selectize("drop_cols", "Columns to drop", choices=[], multiple=True)
-                        ui.input_action_button("apply_drop_cols", "Drop selected columns")
-
-            with ui.div():
-                with ui.layout_columns(col_widths=(6, 6)):
-                    with ui.card(class_="small-card"):
-                        ui.div("Feature Feedback", class_="section-title")
-                        @render.ui
-                        def feature_feedback_ui():
-                            return status_box(fe_status.get())
-                    with ui.card(class_="small-empty"):
-                        ui.div("Engineered Variables", class_="section-title")
-                        @render.ui
-                        def engineered_columns_ui():
-                            cols = engineered_columns.get()
-                            if not cols:
-                                return ui.div("No engineered columns yet", class_="alert alert-secondary")
-                            rows = "".join(
-                                f"<tr><td>{c['name']}</td><td>{c['derived_from']}</td><td>{c['transformation']}</td></tr>"
-                                for c in cols
-                            )
-                            return ui.HTML(
-                                f"""
-                                <table class="history-table">
-                                  <thead><tr><th>New Column</th><th>Derived From</th><th>Method</th></tr></thead>
-                                  <tbody>{rows}</tbody>
-                                </table>
-                                """
-                            )
-                with ui.card(class_="dense-grid"):
-                    ui.div("Current Data Preview", class_="section-title")
-                    @render.data_frame
-                    def feature_preview():
-                        df = current_df.get()
-                        if df.empty:
-                            return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="200px")
-                        return render.DataGrid(df.head(8), width="100%", height="200px")
-
-    #EDA
     with ui.nav_panel("EDA"):
         with ui.layout_columns(col_widths=(4, 8)):
             with ui.card(class_="left-tools eda-viz-panel"):
@@ -961,8 +782,8 @@ with ui.navset_bar(
                     ui.div("Plot Output", class_="section-title")
 
                     @render.plot
+                    @reactive.event(input.generate_plot)
                     def eda_plot():
-                        _ = input.generate_plot()
                         df = current_df.get()
                         fig, ax = plt.subplots(figsize=(6.5, 3.2))
                         if df.empty:
@@ -1035,8 +856,8 @@ with ui.navset_bar(
 
                     # ── GA4: visualization_created + task_completed ─────────
                     @render.ui
+                    @reactive.event(input.generate_plot)
                     def viz_tracker():
-                        _ = input.generate_plot()
                         df = current_df.get()
                         if df.empty:
                             return ui.div()
@@ -1157,16 +978,7 @@ def _update_dynamic_choices():
     categorical_cols = df.select_dtypes(exclude="number").columns.tolist() if not df.empty else []
     dropdown_choices.set({"numeric": numeric_cols, "all": all_cols, "categorical": categorical_cols})
 
-    ui.update_selectize("missing_columns", choices=all_cols, selected=[])
-    ui.update_select("outlier_col", choices={c: c for c in numeric_cols})
-    ui.update_selectize("scale_cols", choices=numeric_cols, selected=[])
-    ui.update_selectize("encode_cols", choices=categorical_cols, selected=[])
-    ui.update_select("dtype_col", choices={c: c for c in all_cols})
-
-    ui.update_select("fe_column", choices={c: c for c in numeric_cols})
-    ui.update_select("datetime_col", choices={c: c for c in all_cols})
-    ui.update_selectize("drop_cols", choices=all_cols, selected=[])
-
+    # EDA dropdowns
     ui.update_select("x_var", choices={c: c for c in all_cols})
     ui.update_select("y_var", choices={c: c for c in numeric_cols})
     ui.update_select("color_var", choices={"": "None", **{c: c for c in categorical_cols}})
@@ -1189,288 +1001,3 @@ def _update_dynamic_choices():
             if low == high:
                 high = low + 1.0
             ui.update_slider("num_filter_range", min=low, max=high, value=[low, high])
-
-
-@reactive.effect
-@reactive.event(input.apply_missing)
-def _apply_missing():
-    df = current_df.get()
-    if df.empty:
-        return
-    new_df = df.copy()
-    method = input.missing_method()
-    cols = [c for c in (input.missing_columns() or []) if c in new_df.columns] or new_df.columns.tolist()
-    try:
-        if method == "drop_rows":
-            before = len(new_df)
-            new_df = new_df.dropna(subset=cols)
-            msg = f"Dropped {before - len(new_df)} rows with missing values."
-        elif method == "drop_cols":
-            before = new_df.shape[1]
-            new_df = new_df.dropna(axis=1)
-            msg = f"Dropped {before - new_df.shape[1]} columns with missing values."
-        elif method in ("mean", "median", "mode"):
-            for c in cols:
-                if not new_df[c].isna().any():
-                    continue
-                if method == "mean" and pd.api.types.is_numeric_dtype(new_df[c]):
-                    new_df[c] = new_df[c].fillna(new_df[c].mean())
-                elif method == "median" and pd.api.types.is_numeric_dtype(new_df[c]):
-                    new_df[c] = new_df[c].fillna(new_df[c].median())
-                else:
-                    m = new_df[c].mode(dropna=True)
-                    new_df[c] = new_df[c].fillna(m.iloc[0] if not m.empty else "Unknown")
-            msg = f"Applied {method} imputation on selected columns."
-        else:
-            fill = input.constant_value()
-            for c in cols:
-                new_df[c] = new_df[c].fillna(fill)
-            msg = f"Filled missing values with '{fill}'."
-        current_df.set(new_df)
-        cleaning_status.set({"status": "success", "message": msg})
-        add_log(f"Cleaning - Missing values: {method}")
-    except Exception as e:
-        cleaning_status.set({"status": "error", "message": f"Missing-value step failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.remove_duplicates)
-def _remove_duplicates():
-    df = current_df.get()
-    if df.empty:
-        return
-    new_df = df.drop_duplicates()
-    removed = len(df) - len(new_df)
-    current_df.set(new_df)
-    cleaning_status.set({"status": "success", "message": f"Removed {removed} duplicate rows."})
-    add_log("Cleaning - Removed duplicates")
-
-
-@reactive.effect
-@reactive.event(input.apply_outlier)
-def _apply_outliers():
-    df = current_df.get()
-    if df.empty:
-        return
-    col = input.outlier_col()
-    if col not in df.columns or not pd.api.types.is_numeric_dtype(df[col]):
-        cleaning_status.set({"status": "error", "message": "Please select a valid numeric outlier column."})
-        return
-    method = input.outlier_method()
-    th = float(input.outlier_threshold())
-    s = df[col]
-    try:
-        if method == "iqr":
-            q1, q3 = s.quantile(0.25), s.quantile(0.75)
-            iqr = q3 - q1
-            low, high = q1 - th * iqr, q3 + th * iqr
-            new_df = df[(s >= low) & (s <= high)]
-        else:
-            std = s.std()
-            if std == 0:
-                raise ValueError("Column variance is zero.")
-            z = (s - s.mean()) / std
-            new_df = df[z.abs() <= th]
-        removed = len(df) - len(new_df)
-        current_df.set(new_df)
-        cleaning_status.set({"status": "success", "message": f"Removed {removed} outlier rows using {method.upper()}."})
-        add_log(f"Cleaning - Outlier filter: {method} on {col}")
-    except Exception as e:
-        cleaning_status.set({"status": "error", "message": f"Outlier step failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.apply_scaling)
-def _apply_scaling():
-    df = current_df.get()
-    if df.empty:
-        return
-    cols = [c for c in (input.scale_cols() or []) if c in df.columns]
-    if not cols:
-        cleaning_status.set({"status": "error", "message": "Select at least one column for scaling."})
-        return
-    method = input.scale_method()
-    new_df = df.copy()
-    for c in cols:
-        if not pd.api.types.is_numeric_dtype(new_df[c]):
-            continue
-        if method == "standard":
-            std = new_df[c].std()
-            if std != 0:
-                new_df[c] = (new_df[c] - new_df[c].mean()) / std
-        else:
-            cmin, cmax = new_df[c].min(), new_df[c].max()
-            if cmax != cmin:
-                new_df[c] = (new_df[c] - cmin) / (cmax - cmin)
-    current_df.set(new_df)
-    cleaning_status.set({"status": "success", "message": f"Applied {method} scaling to {len(cols)} columns."})
-    add_log(f"Cleaning - Scaling: {method}")
-
-
-@reactive.effect
-@reactive.event(input.apply_encoding)
-def _apply_encoding():
-    df = current_df.get()
-    if df.empty:
-        return
-    cols = [c for c in (input.encode_cols() or []) if c in df.columns]
-    if not cols:
-        cleaning_status.set({"status": "error", "message": "Select at least one column for encoding."})
-        return
-    method = input.encode_method()
-    try:
-        if method == "onehot":
-            new_df = pd.get_dummies(df, columns=cols, drop_first=False)
-        else:
-            new_df = df.copy()
-            for c in cols:
-                new_df[c] = new_df[c].astype("category").cat.codes
-        current_df.set(new_df)
-        cleaning_status.set({"status": "success", "message": f"Applied {method} encoding to {len(cols)} columns."})
-        add_log(f"Cleaning - Encoding: {method}")
-    except Exception as e:
-        cleaning_status.set({"status": "error", "message": f"Encoding failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.apply_dtype)
-def _apply_dtype():
-    df = current_df.get()
-    if df.empty:
-        return
-    col = input.dtype_col()
-    if col not in df.columns:
-        return
-    target = input.dtype_target()
-    new_df = df.copy()
-    try:
-        if target == "numeric":
-            new_df[col] = pd.to_numeric(new_df[col], errors="coerce")
-        elif target == "datetime":
-            new_df[col] = pd.to_datetime(new_df[col], errors="coerce")
-        else:
-            new_df[col] = new_df[col].astype(str)
-        current_df.set(new_df)
-        cleaning_status.set({"status": "success", "message": f"Converted '{col}' to {target}."})
-        add_log(f"Cleaning - Convert dtype: {col} to {target}")
-    except Exception as e:
-        cleaning_status.set({"status": "error", "message": f"Dtype conversion failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.reset_data)
-def _reset_data():
-    base = original_df.get()
-    if base.empty:
-        return
-    current_df.set(base.copy())
-    engineered_columns.set([])
-    cleaning_status.set({"status": "success", "message": "Data reset to original loaded state."})
-    add_log("Cleaning - Reset data")
-
-
-@reactive.effect
-@reactive.event(input.apply_expr)
-def _apply_expression_feature():
-    df = current_df.get()
-    if df.empty:
-        return
-    expr = input.fe_expr().strip()
-    new_col = input.fe_new_col().strip()
-    if not expr or not new_col:
-        fe_status.set({"status": "error", "message": "Please provide both expression and new column name."})
-        return
-    try:
-        new_df = df.copy()
-        new_df[new_col] = new_df.eval(expr)
-        current_df.set(new_df)
-        engineered_columns.set(engineered_columns.get() + [{"name": new_col, "derived_from": "expression", "transformation": expr}])
-        fe_status.set({"status": "success", "message": f"Created feature '{new_col}' from expression."})
-        add_log(f"Feature - Expression: {new_col} = {expr}")
-    except Exception as e:
-        fe_status.set({"status": "error", "message": f"Feature expression failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.apply_fe)
-def _apply_fe_transform():
-    df = current_df.get()
-    if df.empty:
-        return
-    col = input.fe_column()
-    if col not in df.columns:
-        fe_status.set({"status": "error", "message": "Please select a valid column."})
-        return
-    if not pd.api.types.is_numeric_dtype(df[col]):
-        fe_status.set({"status": "error", "message": "Transform requires numeric column."})
-        return
-    method = input.fe_transformation()
-    new_df = df.copy()
-    try:
-        if method == "log":
-            new_col = f"log_{col}"
-            new_df[new_col] = np.log1p(np.clip(new_df[col], a_min=0, a_max=None))
-        elif method == "square":
-            new_col = f"sq_{col}"
-            new_df[new_col] = new_df[col] ** 2
-        elif method == "sqrt":
-            new_col = f"sqrt_{col}"
-            new_df[new_col] = np.sqrt(np.clip(new_df[col], a_min=0, a_max=None))
-        elif method == "abs":
-            new_col = f"abs_{col}"
-            new_df[new_col] = new_df[col].abs()
-        else:
-            new_col = f"bin_{col}"
-            new_df[new_col] = pd.cut(new_df[col], bins=input.fe_bins(), labels=False).astype(float)
-        current_df.set(new_df)
-        engineered_columns.set(engineered_columns.get() + [{"name": new_col, "derived_from": col, "transformation": method}])
-        fe_status.set({"status": "success", "message": f"Applied {method}. New column: '{new_col}'."})
-        add_log(f"Feature - Transform: {method} on {col}")
-    except Exception as e:
-        fe_status.set({"status": "error", "message": f"Transform failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.apply_datetime_extract)
-def _apply_datetime_extract():
-    df = current_df.get()
-    if df.empty:
-        return
-    col = input.datetime_col()
-    if col not in df.columns:
-        return
-    part = input.datetime_part()
-    try:
-        new_df = df.copy()
-        dt = pd.to_datetime(new_df[col], errors="coerce")
-        mapping = {
-            "year": dt.dt.year,
-            "month": dt.dt.month,
-            "day": dt.dt.day,
-            "weekday": dt.dt.weekday,
-            "quarter": dt.dt.quarter,
-        }
-        new_col = f"{col}_{part}"
-        new_df[new_col] = mapping[part]
-        current_df.set(new_df)
-        engineered_columns.set(engineered_columns.get() + [{"name": new_col, "derived_from": col, "transformation": f"datetime_{part}"}])
-        fe_status.set({"status": "success", "message": f"Extracted {part} to '{new_col}'."})
-        add_log(f"Feature - Datetime extract: {part} from {col}")
-    except Exception as e:
-        fe_status.set({"status": "error", "message": f"Datetime extraction failed: {e}"})
-
-
-@reactive.effect
-@reactive.event(input.apply_drop_cols)
-def _apply_drop_cols():
-    df = current_df.get()
-    if df.empty:
-        return
-    drop_cols = [c for c in (input.drop_cols() or []) if c in df.columns]
-    if not drop_cols:
-        fe_status.set({"status": "error", "message": "Select columns to drop."})
-        return
-    new_df = df.drop(columns=drop_cols)
-    current_df.set(new_df)
-    fe_status.set({"status": "success", "message": f"Dropped {len(drop_cols)} columns."})
-    add_log(f"Feature - Dropped columns: {', '.join(drop_cols)}")
