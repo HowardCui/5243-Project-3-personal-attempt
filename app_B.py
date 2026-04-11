@@ -553,7 +553,7 @@ ui.tags.style(
     """
 )
 
-app_dir = Path(__file__).resolve().parent / ".dat"
+app_dir = Path(__file__).resolve().parent / "data"
 
 current_df = reactive.value(pd.DataFrame())
 original_df = reactive.value(pd.DataFrame())

@@ -19,7 +19,7 @@ from shiny.express import input, render, ui
 import matplotlib.pyplot as plt
 
 app_dir = Path(__file__).resolve().parent
-app_dir = app_dir / ".dat"
+app_dir = app_dir / "data"
 
 current_df = reactive.value(pd.DataFrame())
 data_source_info = reactive.value({
