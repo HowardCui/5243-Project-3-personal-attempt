@@ -1,7 +1,8 @@
 #!/usr/bin/env python 3.12
 # -*- coding: utf-8 -*-
 # time: 2026/04/10
-# name:
+# GA4 integration: A/B test tracking for Data Studio (Version B)
+
 from pathlib import Path
 import os
 import numpy as np
@@ -13,9 +14,59 @@ from shiny import ui as ui_core
 from shiny.express import input, render, ui
 
 
+GA4_MEASUREMENT_ID = "G-CJCEK0X1HM"   # <-- 替换为你的 GA4 ID
+AB_GROUP = "B"
+
+ui.tags.head(
+    ui.tags.script(
+        src=f"https://www.googletagmanager.com/gtag/js?id={GA4_MEASUREMENT_ID}",
+        async_=True
+    ),
+    ui.tags.script(f"""
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){{ dataLayer.push(arguments); }}
+        gtag('js', new Date());
+        gtag('config', '{GA4_MEASUREMENT_ID}', {{ 'send_page_view': true }});
+
+        if (!sessionStorage.getItem('ab_user_id')) {{
+            sessionStorage.setItem('ab_user_id', 'u_' + Math.random().toString(36).substr(2, 9));
+            sessionStorage.setItem('ab_entry_time', Date.now());
+        }}
+        var AB_USER_ID    = sessionStorage.getItem('ab_user_id');
+        var AB_ENTRY_TIME = parseInt(sessionStorage.getItem('ab_entry_time'));
+
+        function sendABEvent(event_name, extra_params) {{
+            gtag('event', event_name, Object.assign({{
+                ab_group:       '{AB_GROUP}',
+                user_id_custom: AB_USER_ID,
+                entry_time:     AB_ENTRY_TIME
+            }}, extra_params || {{}}));
+        }}
+
+        sendABEvent('ab_session_start');
+
+        // Track navbar tab clicks
+        document.addEventListener('DOMContentLoaded', function() {{
+            var tabs = document.querySelectorAll('.nav-tabs .nav-link, .navbar-nav .nav-link');
+            tabs.forEach(function(tab) {{
+                tab.addEventListener('click', function() {{
+                    sendABEvent('ab_tab_click', {{ tab_name: this.textContent.trim() }});
+                }});
+            }});
+        }});
+    """)
+)
+
+
+def ga_event_script(event_name: str, extra: dict | None = None) -> ui.Tag:
+    params_js = ", ".join(f'"{k}": "{v}"' for k, v in (extra or {}).items())
+    return ui.tags.script(f"sendABEvent('{event_name}', {{{params_js}}});")
+
+#
+# UI Styles
+#
 ui.tags.style(
     """
-    /* Tableau-inspired: neutral workspace, flat surfaces, blue accent CTAs */
     :root {
       --ts-bg-app: #e9e9e9;
       --ts-bg-panel: #ffffff;
@@ -45,7 +96,6 @@ ui.tags.style(
       font-size: 14px;
     }
 
-    /* Left tool column flush to viewport (strip Bootstrap container-fluid inset) */
     .navbar ~ .container-fluid {
       padding-left: 0 !important;
       max-width: 100%;
@@ -512,7 +562,9 @@ eda_status = reactive.value({"status": "idle", "message": ""})
 dropdown_choices = reactive.value({"numeric": [], "all": [], "categorical": []})
 engineered_columns = reactive.value([])
 
-
+#
+# functions
+#
 def add_log(action: str) -> None:
     operation_log.set(operation_log.get() + [action])
 
@@ -586,10 +638,14 @@ def summary_html(df: pd.DataFrame):
     )
 
 
+#
+# UI
+#
 with ui.navset_bar(
     title="Data Studio",
     padding=[12, 16, 12, 0],
 ):
+    # User Guide
     with ui.nav_panel("User Guide"):
         with ui.div(class_="user-guide-page"):
             ui.div("User Guide", class_="section-title")
@@ -603,12 +659,23 @@ with ui.navset_bar(
                 """
             )
 
+    # Data Upload
     with ui.nav_panel("Data Upload"):
         with ui.layout_columns(col_widths=(4, 8)):
             with ui.card(class_="left-tools"):
                 ui.div("Data Upload", class_="section-title")
                 with ui.div(class_="feature-block"):
                     ui.div("Upload Dataset", class_="group-title")
+
+                    # ── GA4: Track file input interaction ──────────────────
+                    ui.tags.script("""
+                        document.addEventListener('change', function(e) {
+                            if (e.target && e.target.id === 'file_upload') {
+                                sendABEvent('ab_upload_clicked', { source_type: 'upload' });
+                            }
+                        });
+                    """)
+
                     ui.input_file(
                         "file_upload",
                         "Choose a file",
@@ -628,18 +695,42 @@ with ui.navset_bar(
             with ui.div():
                 with ui.card(class_="compact-feedback"):
                     ui.div("Current Data State", class_="section-title")
+
                     @render.ui
                     def upload_status_ui():
-                        return status_box(upload_status.get())
+                        info = upload_status.get()
+                        status = info.get("status", "idle")
+
+                        # ── GA4: upload_success / upload_error ─────────────
+                        ga_script = ui.div()
+                        if status == "success":
+                            ga_script = ga_event_script(
+                                "ab_upload_success",
+                                {"source_type": info.get("source_type", "unknown"),
+                                 "dataset_name": info.get("dataset_name", "unknown")}
+                            )
+                        elif status == "error":
+                            ga_script = ga_event_script("ab_upload_error")
+
+                        return ui.div(status_box(info), ga_script)
+
                 with ui.card(class_="data-preview-card"):
                     with ui.layout_columns(col_widths=(4, 8)):
                         with ui.div():
                             ui.div("Summary", class_="group-title")
+
                             @render.ui
                             def upload_summary_ui():
-                                return summary_html(current_df.get())
+                                df = current_df.get()
+                                result = summary_html(df)
+                                # ── GA4: summary_viewed ────────────────────
+                                if not df.empty:
+                                    return ui.div(result, ga_event_script("ab_summary_viewed"))
+                                return result
+
                         with ui.div(class_="dense-grid"):
                             ui.div("Preview", class_="group-title")
+
                             @render.data_frame
                             def upload_preview():
                                 df = current_df.get()
@@ -647,6 +738,7 @@ with ui.navset_bar(
                                     return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="220px")
                                 return render.DataGrid(df.head(15), width="100%", height="220px")
 
+    # Cleaning
     with ui.nav_panel("Cleaning"):
         with ui.layout_columns(col_widths=(4, 8)):
             with ui.card(class_="left-tools"):
@@ -742,6 +834,7 @@ with ui.navset_bar(
                             return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="200px")
                         return render.DataGrid(df.head(8), width="100%", height="200px")
 
+    # Feature Engineering
     with ui.nav_panel("Feature Engineering"):
         with ui.layout_columns(col_widths=(4, 8)):
             with ui.card(class_="left-tools"):
@@ -825,6 +918,7 @@ with ui.navset_bar(
                             return render.DataGrid(pd.DataFrame({"Message": ["No data loaded"]}), width="100%", height="200px")
                         return render.DataGrid(df.head(8), width="100%", height="200px")
 
+    #EDA
     with ui.nav_panel("EDA"):
         with ui.layout_columns(col_widths=(4, 8)):
             with ui.card(class_="left-tools eda-viz-panel"):
@@ -865,6 +959,7 @@ with ui.navset_bar(
             with ui.div():
                 with ui.card(class_="eda-plot-card"):
                     ui.div("Plot Output", class_="section-title")
+
                     @render.plot
                     def eda_plot():
                         _ = input.generate_plot()
@@ -937,6 +1032,42 @@ with ui.navset_bar(
                             ax.text(0.5, 0.5, f"Plot error: {e}", ha="center", va="center")
                             ax.axis("off")
                         return fig
+
+                    # ── GA4: visualization_created + task_completed ─────────
+                    @render.ui
+                    def viz_tracker():
+                        _ = input.generate_plot()
+                        df = current_df.get()
+                        if df.empty:
+                            return ui.div()
+                        info = eda_status.get()
+                        if info.get("status") != "success":
+                            return ui.div()
+                        try:
+                            plot_type = input.plot_type()
+                            x_var = input.x_var()
+                        except:
+                            return ui.div()
+
+                        return ui.div(
+                            ga_event_script(
+                                "ab_visualization_created",
+                                {"plot_type": plot_type, "x_var": x_var}
+                            ),
+                            # task_completed: fires once per session
+                            ui.tags.script("""
+                                (function() {
+                                    if (!sessionStorage.getItem('ab_completed')) {
+                                        sessionStorage.setItem('ab_completed', '1');
+                                        var elapsed = Math.round((Date.now() - AB_ENTRY_TIME) / 1000);
+                                        sendABEvent('ab_task_completed', {
+                                            time_to_completion_sec: elapsed
+                                        });
+                                    }
+                                })();
+                            """)
+                        )
+
                 with ui.card(class_="compact-feedback"):
                     ui.div("EDA Feedback", class_="section-title")
                     @render.ui
@@ -947,6 +1078,7 @@ with ui.navset_bar(
                             info = {**info, "message": "Ready when you generate a plot."}
                         return status_box(info)
 
+    # Export
     with ui.nav_panel("Export"):
         with ui.layout_columns(col_widths=(3, 9)):
             with ui.card(class_="left-tools"):
@@ -969,7 +1101,10 @@ with ui.navset_bar(
                     return render.DataGrid(df.head(15), width="100%", height="220px")
 
 
-def _after_data_loaded(df: pd.DataFrame, source: str) -> None:
+#
+# Reactive effects
+#
+def _after_data_loaded(df: pd.DataFrame, source: str, source_type: str = "unknown", dataset_name: str = "unknown") -> None:
     current_df.set(df.copy())
     original_df.set(df.copy())
     operation_log.set([f"Loaded dataset from {source}"])
@@ -977,7 +1112,12 @@ def _after_data_loaded(df: pd.DataFrame, source: str) -> None:
     cleaning_status.set({"status": "idle", "message": ""})
     fe_status.set({"status": "idle", "message": ""})
     eda_status.set({"status": "idle", "message": ""})
-    upload_status.set({"status": "success", "message": f"Loaded {source}: {df.shape[0]} rows x {df.shape[1]} columns."})
+    upload_status.set({
+        "status": "success",
+        "message": f"Loaded {source}: {df.shape[0]} rows x {df.shape[1]} columns.",
+        "source_type": source_type,
+        "dataset_name": dataset_name
+    })
 
 
 @reactive.effect
@@ -987,9 +1127,10 @@ def _load_sample():
     if not selected:
         upload_status.set({"status": "error", "message": "Please select a sample dataset first."})
         return
+    # GA4: track upload_clicked for sample
     try:
         df = load_sample_dataset(selected)
-        _after_data_loaded(df, f"sample '{selected}'")
+        _after_data_loaded(df, f"sample '{selected}'", source_type="sample", dataset_name=selected)
     except Exception as e:
         upload_status.set({"status": "error", "message": f"Failed to load sample: {e}"})
 
@@ -1003,7 +1144,7 @@ def _load_upload():
     fileinfo = files[0]
     try:
         df = read_uploaded_file(fileinfo)
-        _after_data_loaded(df, f"file '{fileinfo['name']}'")
+        _after_data_loaded(df, f"file '{fileinfo['name']}'", source_type="upload", dataset_name=fileinfo["name"])
     except Exception as e:
         upload_status.set({"status": "error", "message": f"Upload failed: {e}"})
 

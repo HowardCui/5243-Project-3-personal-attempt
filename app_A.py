@@ -31,8 +31,6 @@ engineered_columns = reactive.value([])
 
 #Key
 GA4_MEASUREMENT_ID = "G-CJCEK0X1HM"
-
-# A/B group assignment: this app is Version A
 AB_GROUP = "A"
 
 ui.tags.head(
@@ -73,11 +71,10 @@ ui.tags.head(
 )
 
 
-def ga_event_script(event_name, extra) -> ui.Tag:
+def ga_event_script(event_name, extra=None) -> ui.Tag:
     """Return a <script> tag that fires one GA4 custom event."""
     params_js = ", ".join(f'"{k}": "{v}"' for k, v in (extra or {}).items())
     return ui.tags.script(f"sendABEvent('{event_name}', {{{params_js}}});")
-
 
 #
 # UI Styles
