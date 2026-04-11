@@ -88,3 +88,30 @@ Does introducing guided navigation (through structured steps and directional cue
 
 ### Step 4: A/B 差异分析
 对比 Version A 和 Version B 在各项指标上的表现差异
+
+---
+
+## 使用指南
+由于这两个版本还没正式确定，没有部署。
+
+---
+
+### Step 1: 准备三个terminal
+第一个terminal:
+```{bash}
+shiny run --host 127.0.0.1 --port 8001 app_A.py
+```
+第二个terminal：
+```{bash}
+shiny run --host 127.0.0.1 --port 8002 app_B.py
+```
+执行完前面两个之后，在第三个terminal执行：
+```{bash}
+uvicorn app_entry:app --reload --host 127.0.0.1 --port 8000
+```
+然后打开：
+```{bash}
+http://127.0.0.1:8000/
+```
+
+后续确定好两个版本并部署后会简单点
