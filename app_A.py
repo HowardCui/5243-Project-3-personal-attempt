@@ -1,10 +1,12 @@
 #!/usr/bin/env python 3.12
 # -*- coding: utf-8 -*-
 # time: 2026/04/10
-# name:
+# GA4 integration: A/B test tracking for Data Studio (Version A)
+
 import sys
 from pathlib import Path
 import os
+import uuid
 import numpy as np
 import pandas as pd
 import pyreadr
@@ -12,24 +14,74 @@ from shiny import reactive
 from shiny.express import input, render, ui
 import matplotlib.pyplot as plt
 
-app_dir=Path(__file__).resolve().parent
-app_dir=app_dir / ".dat"
+app_dir = Path(__file__).resolve().parent
+app_dir = app_dir / ".dat"
 
-current_df=reactive.value(pd.DataFrame())
-data_source_info=reactive.value({
+current_df = reactive.value(pd.DataFrame())
+data_source_info = reactive.value({
     "source_type": None,
     "source_name": None,
     "status": "idle",
     "message": "No data loaded yet."
 })
 
-# ui info
+fe_status = reactive.value({"status": "idle", "message": ""})
+dropdown_choices = reactive.value({"numeric": [], "all": []})
+engineered_columns = reactive.value([])
 
-# tracks the result of the last feature engineering action so the UI can show a success/error message directly below the Apply button.
-fe_status=reactive.value({"status": "idle", "message": ""})
-dropdown_choices=reactive.value({"numeric": [], "all": []})
-engineered_columns=reactive.value([])
+#Key
+GA4_MEASUREMENT_ID = "G-CJCEK0X1HM"
 
+# A/B group assignment: this app is Version A
+AB_GROUP = "A"
+
+ui.tags.head(
+    ui.tags.script(
+        src=f"https://www.googletagmanager.com/gtag/js?id={GA4_MEASUREMENT_ID}",
+        async_=True
+    ),
+    ui.tags.script(f"""
+        window.dataLayer = window.dataLayer || [];
+        function gtag(){{ dataLayer.push(arguments); }}
+        gtag('js', new Date());
+        gtag('config', '{GA4_MEASUREMENT_ID}', {{
+            'send_page_view': true
+        }});
+
+        // ── A/B group & session setup ──────────────────────────────────────
+        // Persist user_id in sessionStorage so it survives tab refreshes
+        // but resets on a new browser session (fits the experiment design).
+        if (!sessionStorage.getItem('ab_user_id')) {{
+            sessionStorage.setItem('ab_user_id', 'u_' + Math.random().toString(36).substr(2, 9));
+            sessionStorage.setItem('ab_entry_time', Date.now());
+        }}
+        var AB_USER_ID   = sessionStorage.getItem('ab_user_id');
+        var AB_ENTRY_TIME = parseInt(sessionStorage.getItem('ab_entry_time'));
+
+        // ── Helper: send a GA4 custom event with shared AB dimensions ──────
+        function sendABEvent(event_name, extra_params) {{
+            gtag('event', event_name, Object.assign({{
+                ab_group:      '{AB_GROUP}',
+                user_id_custom: AB_USER_ID,
+                entry_time:    AB_ENTRY_TIME
+            }}, extra_params || {{}}));
+        }}
+
+        // ── Log session start ──────────────────────────────────────────────
+        sendABEvent('ab_session_start');
+    """)
+)
+
+
+def ga_event_script(event_name, extra) -> ui.Tag:
+    """Return a <script> tag that fires one GA4 custom event."""
+    params_js = ", ".join(f'"{k}": "{v}"' for k, v in (extra or {}).items())
+    return ui.tags.script(f"sendABEvent('{event_name}', {{{params_js}}});")
+
+
+#
+# UI Styles
+#
 ui.tags.style("""
 :root{
   --cds-blue: #B9D9EB;
@@ -234,47 +286,66 @@ with ui.div(class_="product-bar"):
     ui.div("Data Studio", class_="product-title")
 
 
-# -----------------------------------------data upload_Page1-----------------------------------------
-# load sample datasets
+#
+# functions
+#
 def load_sample_dataset(name: str) -> pd.DataFrame:
-    if name=="penguins":
+    if name == "penguins":
         return pd.read_csv(app_dir / "penguins.csv")
-
-    elif name=="cars":
+    elif name == "cars":
         return pd.read_json(app_dir / "cars.json")
-
-    elif name=="College":
-        result=pyreadr.read_r(app_dir / "College.rds")
-        first_key=list(result.keys())[0]
-        obj=result[first_key]
+    elif name == "College":
+        result = pyreadr.read_r(app_dir / "College.rds")
+        first_key = list(result.keys())[0]
+        obj = result[first_key]
         return obj if isinstance(obj, pd.DataFrame) else pd.DataFrame(obj)
-
     else:
         raise ValueError(f"Unknown sample dataset: {name}")
 
 
 def read_uploaded_file(fileinfo) -> pd.DataFrame:
-    path=fileinfo["datapath"]
-    name=fileinfo["name"]
-    ext=os.path.splitext(name)[1].lower()
+    path = fileinfo["datapath"]
+    name = fileinfo["name"]
+    ext = os.path.splitext(name)[1].lower()
 
-    if ext==".csv":
+    if ext == ".csv":
         return pd.read_csv(path)
-    elif ext==".xlsx":
+    elif ext == ".xlsx":
         return pd.read_excel(path, engine="openpyxl")
-    elif ext==".json":
+    elif ext == ".json":
         return pd.read_json(path)
-    elif ext==".rds":
-        result=pyreadr.read_r(path)
-        first_key=list(result.keys())[0]
-        obj=result[first_key]
+    elif ext == ".rds":
+        result = pyreadr.read_r(path)
+        first_key = list(result.keys())[0]
+        obj = result[first_key]
         return obj if isinstance(obj, pd.DataFrame) else pd.DataFrame(obj)
     else:
         raise ValueError(f"Unsupported file format: {ext}")
 
 
+#
+# UI
+#
 with ui.navset_tab():
+
+    # Tab 1: Data Upload
     with ui.nav_panel("Data Upload"):
+
+        # GA4: Track tab click — inject JS listener once
+        # We attach a MutationObserver / click listener via a script block.
+        # Simpler alternative: fire event when status_ui updates successfully.
+        ui.tags.script("""
+            // Track when user clicks the "Data Upload" tab
+            document.addEventListener('DOMContentLoaded', function() {
+                var tabs = document.querySelectorAll('.nav-tabs .nav-link');
+                tabs.forEach(function(tab) {
+                    tab.addEventListener('click', function() {
+                        sendABEvent('ab_tab_click', { tab_name: this.textContent.trim() });
+                    });
+                });
+            });
+        """)
+
         with ui.layout_columns(col_widths=(5, 7)):
             with ui.card(class_="upload-card"):
                 ui.div("Data Upload", class_="upload-title")
@@ -285,6 +356,22 @@ with ui.navset_tab():
 
                 with ui.div(class_="decor-block"):
                     ui.div("Choose source", class_="section-label")
+
+                    # GA4: Track radio button change via JS
+                    ui.tags.script("""
+                        document.addEventListener('change', function(e) {
+                            if (e.target && e.target.name === 'data_source') {
+                                sendABEvent('ab_source_selected', {
+                                    source_type: e.target.value
+                                });
+                                // Track "upload_clicked" when user picks upload
+                                if (e.target.value === 'upload') {
+                                    sendABEvent('ab_upload_clicked');
+                                }
+                            }
+                        });
+                    """)
+
                     ui.input_radio_buttons(
                         "data_source",
                         None,
@@ -324,21 +411,37 @@ with ui.navset_tab():
                 with ui.card(class_="status-card"):
                     ui.div("Status", class_="status-title")
 
-
                     @render.ui
                     def status_ui():
-                        info=data_source_info.get()
-                        status=info["status"]
-                        msg=info["message"]
+                        info = data_source_info.get()
+                        status = info["status"]
+                        msg = info["message"]
 
-                        if status=="success":
-                            cls="status-box status-success"
-                        elif status=="error":
-                            cls="status-box status-error"
+                        if status == "success":
+                            cls = "status-box status-success"
+                        elif status == "error":
+                            cls = "status-box status-error"
                         else:
-                            cls="status-box status-idle"
+                            cls = "status-box status-idle"
 
-                        return ui.div(msg, class_=cls)
+                        # GA4: emit upload_success / upload_error
+                        # Attach a script tag alongside the status div so the
+                        # event fires every time status changes to success/error.
+                        ga_script = ui.div()   # default: no event
+                        if status == "success":
+                            source = info.get("source_type", "unknown")
+                            name = info.get("source_name", "unknown")
+                            ga_script = ga_event_script(
+                                "ab_upload_success",
+                                {"source_type": source, "dataset_name": name}
+                            )
+                        elif status == "error":
+                            ga_script = ga_event_script("ab_upload_error")
+
+                        return ui.div(
+                            ui.div(msg, class_=cls),
+                            ga_script
+                        )
 
                 ui.div(style="height: 4px;")
 
@@ -347,7 +450,7 @@ with ui.navset_tab():
                         with ui.nav_panel("Summary"):
                             @render.table
                             def summary_table():
-                                df=current_df.get()
+                                df = current_df.get()
                                 if df.empty:
                                     return pd.DataFrame({"Message": ["No data loaded"]})
                                 return pd.DataFrame({
@@ -355,10 +458,18 @@ with ui.navset_tab():
                                     "Value": [df.shape[0], df.shape[1]]
                                 })
 
+                            # GA4: Track "summary_viewed"
+                            @render.ui
+                            def summary_viewed_tracker():
+                                df = current_df.get()
+                                if df.empty:
+                                    return ui.div()
+                                return ga_event_script("ab_summary_viewed")
+
                         with ui.nav_panel("Preview"):
                             @render.data_frame
                             def preview_table():
-                                df=current_df.get()
+                                df = current_df.get()
                                 if df.empty:
                                     return render.DataGrid(
                                         pd.DataFrame({"Message": ["No data loaded"]}),
@@ -369,7 +480,7 @@ with ui.navset_tab():
                         with ui.nav_panel("Columns"):
                             @render.table
                             def column_info():
-                                df=current_df.get()
+                                df = current_df.get()
                                 if df.empty:
                                     return pd.DataFrame({"Message": ["No data loaded"]})
                                 return pd.DataFrame({
@@ -380,7 +491,7 @@ with ui.navset_tab():
                         with ui.nav_panel("Structure"):
                             @render.table
                             def structure_table():
-                                df=current_df.get()
+                                df = current_df.get()
                                 if df.empty:
                                     return pd.DataFrame({"Message": ["No data loaded"]})
                                 return pd.DataFrame({
@@ -388,28 +499,28 @@ with ui.navset_tab():
                                     "Missing": [int(df[col].isna().sum()) for col in df.columns],
                                     "Unique": [int(df[col].nunique(dropna=True)) for col in df.columns]
                                 })
-    # page for EDA
+
+    # Tab 2: EDA
     with ui.nav_panel("Exploratory Data Analysis"):
 
         # Block 1: Dataset Summary
         with ui.card(class_="content-card"):
             ui.div("Dataset Summary", class_="status-title")
 
-
             @render.ui
             def dataset_summary_table():
-                df=current_df.get()
+                df = current_df.get()
 
                 if df.empty:
                     return ui.div("No data loaded", class_="status-box status-idle")
 
-                n_rows, n_cols=df.shape
-                missing_cells=int(df.isna().sum().sum())
-                duplicate_rows=int(df.duplicated().sum())
-                numeric_cols=int(df.select_dtypes(include="number").shape[1])
-                categorical_cols=int(df.select_dtypes(exclude="number").shape[1])
+                n_rows, n_cols = df.shape
+                missing_cells = int(df.isna().sum().sum())
+                duplicate_rows = int(df.duplicated().sum())
+                numeric_cols = int(df.select_dtypes(include="number").shape[1])
+                categorical_cols = int(df.select_dtypes(exclude="number").shape[1])
 
-                rows_data=[
+                rows_data = [
                     ("Rows", n_rows),
                     ("Columns", n_cols),
                     ("Missing Cells", missing_cells),
@@ -418,13 +529,12 @@ with ui.navset_tab():
                     ("Categorical Columns", categorical_cols),
                 ]
 
-                # table rows as html string
-                table_rows="".join(
+                table_rows = "".join(
                     f"<tr><td>{metric}</td><td>{value}</td></tr>"
                     for metric, value in rows_data
                 )
 
-                html=f"""
+                html = f"""
                 <table class="summary-table">
                   <thead>
                     <tr><th>Metric</th><th>Value</th></tr>
@@ -435,6 +545,7 @@ with ui.navset_tab():
                 </table>
                 """
                 return ui.HTML(html)
+
         ui.br()
 
         # Block 1a: Feature Engineering
@@ -460,28 +571,25 @@ with ui.navset_tab():
                 )
             ui.input_action_button("apply_fe", "Apply")
 
-
             @render.ui
             def fe_status_ui():
-                info=fe_status.get()
-                if info["status"]=="idle" or not info["message"]:
+                info = fe_status.get()
+                if info["status"] == "idle" or not info["message"]:
                     return ui.div()
-                cls="status-box status-success" if info["status"]=="success" else "status-box status-error"
+                cls = "status-box status-success" if info["status"] == "success" else "status-box status-error"
                 return ui.div(info["message"], class_=cls, style="margin-top: 10px;")
-
 
             @render.ui
             def engineered_columns_ui():
-                cols=engineered_columns.get()
+                cols = engineered_columns.get()
                 if not cols:
-                    return ui.div()  # show nothing until at least one transformation has been applied
+                    return ui.div()
 
-                # Build an HTML table row for each engineered column entry
-                rows="".join(
+                rows = "".join(
                     f"<tr><td>{c['name']}</td><td>{c['derived_from']}</td><td>{c['transformation']}</td></tr>"
                     for c in cols
                 )
-                html=f"""
+                html = f"""
                 <div style="margin-top:16px;">
                   <div class="section-label">Engineered Variables</div>
                   <table class="table table-sm table-bordered" style="margin-top:8px;">
@@ -509,33 +617,31 @@ with ui.navset_tab():
                     selected="scatter"
                 )
 
-
                 @render.ui
                 def x_var_ui():
-                    choices=dropdown_choices.get()
-                    plot_type=input.plot_type()
-                    cols=choices["all"] if plot_type=="bar" else choices["numeric"]
+                    choices = dropdown_choices.get()
+                    plot_type = input.plot_type()
+                    cols = choices["all"] if plot_type == "bar" else choices["numeric"]
                     if not cols:
                         return ui.input_select("x_var", "X variable", choices={"": "No data loaded"}, selected="")
                     try:
-                        current_x=input.x_var()
-                        selected_x=current_x if current_x in cols else cols[0]
+                        current_x = input.x_var()
+                        selected_x = current_x if current_x in cols else cols[0]
                     except:
-                        selected_x=cols[0]
+                        selected_x = cols[0]
                     return ui.input_select("x_var", "X variable", choices={c: c for c in cols}, selected=selected_x)
-
 
                 @render.ui
                 def y_var_ui():
-                    choices=dropdown_choices.get()
-                    cols=choices["numeric"]
+                    choices = dropdown_choices.get()
+                    cols = choices["numeric"]
                     if not cols:
                         return ui.input_select("y_var", "Y variable", choices={"": "No data loaded"}, selected="")
                     try:
-                        current_y=input.y_var()
-                        selected_y=current_y if current_y in cols else cols[0]
+                        current_y = input.y_var()
+                        selected_y = current_y if current_y in cols else cols[0]
                     except:
-                        selected_y=cols[0]
+                        selected_y = cols[0]
                     return ui.input_select("y_var", "Y variable", choices={c: c for c in cols}, selected=selected_y)
 
         ui.br()
@@ -544,88 +650,74 @@ with ui.navset_tab():
         with ui.card(class_="content-card"):
             ui.div("Plot Output", class_="status-title")
 
-
             @render.plot
             def eda_plot():
-                df=current_df.get()
-                fig, ax=plt.subplots(figsize=(8, 5))
+                df = current_df.get()
+                fig, ax = plt.subplots(figsize=(8, 5))
 
                 if df.empty:
                     ax.text(0.5, 0.5, "No data loaded", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                plot_type=input.plot_type()
-                x_var=input.x_var()
+                plot_type = input.plot_type()
+                x_var = input.x_var()
 
                 try:
-                    if plot_type=="scatter":
-                        y_var=input.y_var()
-
+                    if plot_type == "scatter":
+                        y_var = input.y_var()
                         if x_var not in df.columns or y_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select valid X and Y variables.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
-                        plot_df=df[[x_var, y_var]].dropna()
-
+                        plot_df = df[[x_var, y_var]].dropna()
                         if plot_df.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
                         ax.scatter(plot_df[x_var], plot_df[y_var])
                         ax.set_xlabel(x_var)
                         ax.set_ylabel(y_var)
                         ax.set_title(f"{y_var} vs {x_var}")
 
-                    elif plot_type=="hist":
+                    elif plot_type == "hist":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
-                        series=df[x_var].dropna()
-
+                        series = df[x_var].dropna()
                         if series.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
                         ax.hist(series, bins=20)
                         ax.set_xlabel(x_var)
                         ax.set_title(f"Histogram of {x_var}")
 
-                    elif plot_type=="box":
+                    elif plot_type == "box":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
-                        series=df[x_var].dropna()
-
+                        series = df[x_var].dropna()
                         if series.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
                         ax.boxplot(series)
                         ax.set_title(f"Box Plot of {x_var}")
                         ax.set_xticklabels([x_var])
 
-                    elif plot_type=="bar":
+                    elif plot_type == "bar":
                         if x_var not in df.columns:
                             ax.text(0.5, 0.5, "Please select a valid variable.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
-                        counts=df[x_var].astype(str).value_counts(dropna=False).head(10)
-
+                        counts = df[x_var].astype(str).value_counts(dropna=False).head(10)
                         if counts.empty:
                             ax.text(0.5, 0.5, "No valid data to plot.", ha="center", va="center")
                             ax.axis("off")
                             return fig
-
                         ax.bar(counts.index, counts.values)
                         ax.set_title(f"Bar Chart of {x_var}")
                         ax.tick_params(axis="x", rotation=45)
@@ -636,25 +728,38 @@ with ui.navset_tab():
                     ax.axis("off")
 
                 return fig
+
+            # GA4: Track visualization_created
+            # Fires whenever eda_plot renders with real data
+            @render.ui
+            def viz_created_tracker():
+                df = current_df.get()
+                if df.empty:
+                    return ui.div()
+                try:
+                    plot_type = input.plot_type()
+                    x_var = input.x_var()
+                except:
+                    return ui.div()
+                return ga_event_script(
+                    "ab_visualization_created",
+                    {"plot_type": plot_type, "x_var": x_var}
+                )
+
         ui.br()
 
         # Block 4: Correlation Controls
         with ui.card(class_="content-card"):
             ui.div("Correlation Analysis", class_="status-title")
 
-
             @render.ui
             def corr_vars_ui():
-                df=current_df.get()
-
+                df = current_df.get()
                 if df.empty:
                     return ui.div("No data loaded")
-
-                numeric_cols=df.select_dtypes(include="number").columns.tolist()
-
+                numeric_cols = df.select_dtypes(include="number").columns.tolist()
                 if len(numeric_cols) < 2:
                     return ui.div("Need at least 2 numeric columns for correlation analysis")
-
                 return ui.input_selectize(
                     "corr_vars",
                     "Select numeric variables",
@@ -662,75 +767,96 @@ with ui.navset_tab():
                     selected=numeric_cols[:4],
                     multiple=True
                 )
+
         ui.br()
 
         # Block 5: Correlation Output
         with ui.card(class_="content-card"):
             ui.div("Correlation Heatmap", class_="status-title")
 
-
             @render.plot
             def correlation_heatmap():
-                df=current_df.get()
-                fig, ax=plt.subplots(figsize=(8, 6))
+                df = current_df.get()
+                fig, ax = plt.subplots(figsize=(8, 6))
 
                 if df.empty:
                     ax.text(0.5, 0.5, "No data loaded", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                numeric_df=df.select_dtypes(include="number")
-
+                numeric_df = df.select_dtypes(include="number")
                 if numeric_df.empty:
                     ax.text(0.5, 0.5, "No numeric columns available", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                selected_vars=input.corr_vars()
-
+                selected_vars = input.corr_vars()
                 if not selected_vars or len(selected_vars) < 2:
                     ax.text(0.5, 0.5, "Please select at least 2 numeric variables.", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                corr_df=numeric_df[list(selected_vars)].dropna()
-
+                corr_df = numeric_df[list(selected_vars)].dropna()
                 if corr_df.empty:
                     ax.text(0.5, 0.5, "No valid data for correlation.", ha="center", va="center")
                     ax.axis("off")
                     return fig
 
-                corr_matrix=corr_df.corr()
-
-                im=ax.imshow(corr_matrix, aspect="auto")
-
+                corr_matrix = corr_df.corr()
+                im = ax.imshow(corr_matrix, aspect="auto")
                 ax.set_xticks(range(len(corr_matrix.columns)))
                 ax.set_yticks(range(len(corr_matrix.columns)))
-
                 ax.set_xticklabels(corr_matrix.columns, rotation=45, ha="right")
                 ax.set_yticklabels(corr_matrix.columns)
-
                 ax.set_title("Correlation Heatmap")
 
-                # correlation value
                 for i in range(len(corr_matrix)):
                     for j in range(len(corr_matrix)):
-                        ax.text(j, i, f"{corr_matrix.iloc[i, j]:.2f}",
-                                ha="center", va="center")
+                        ax.text(j, i, f"{corr_matrix.iloc[i, j]:.2f}", ha="center", va="center")
 
                 fig.colorbar(im, ax=ax)
-
                 return fig
+
         ui.br()
 
+        # GA4: Track task completion (reached bottom of EDA page)
+        # We define "completion" as: data loaded + at least one viz rendered.
+        # A small invisible div fires the event when this state is first reached.
+        @render.ui
+        def task_completion_tracker():
+            df = current_df.get()
+            if df.empty:
+                return ui.div()
+            try:
+                plot_type = input.plot_type()
+            except:
+                return ui.div()
 
+            # Calculate time_to_completion in the browser using entry_time
+            return ui.tags.script("""
+                (function() {
+                    var now = Date.now();
+                    var elapsed = Math.round((now - AB_ENTRY_TIME) / 1000);
+                    // Only fire once per session
+                    if (!sessionStorage.getItem('ab_completed')) {
+                        sessionStorage.setItem('ab_completed', '1');
+                        sendABEvent('ab_task_completed', {
+                            time_to_completion_sec: elapsed
+                        });
+                    }
+                })();
+            """)
+
+
+#
+# Reactive effects
+#
 @reactive.effect
 @reactive.event(input.data_source, input.sample_dataset)
 def _load_sample():
-    if input.data_source()!="sample":
+    if input.data_source() != "sample":
         return
-
-    selected_dataset=input.sample_dataset()
+    selected_dataset = input.sample_dataset()
     if not selected_dataset:
         current_df.set(pd.DataFrame())
         data_source_info.set({
@@ -740,11 +866,9 @@ def _load_sample():
             "message": "Please select a sample dataset."
         })
         return
-
     try:
-        df=load_sample_dataset(selected_dataset)
+        df = load_sample_dataset(selected_dataset)
         current_df.set(df)
-        # reset FE status so a stale message from a prior dataset doesn't persist
         fe_status.set({"status": "idle", "message": ""})
         engineered_columns.set([])
         data_source_info.set({
@@ -766,10 +890,9 @@ def _load_sample():
 @reactive.effect
 @reactive.event(input.file_upload, input.data_source)
 def _load_upload():
-    if input.data_source()!="upload":
+    if input.data_source() != "upload":
         return
-
-    files=input.file_upload()
+    files = input.file_upload()
     if not files:
         current_df.set(pd.DataFrame())
         data_source_info.set({
@@ -779,10 +902,9 @@ def _load_upload():
             "message": "Please upload a file."
         })
         return
-
-    fileinfo=files[0]
+    fileinfo = files[0]
     try:
-        df=read_uploaded_file(fileinfo)
+        df = read_uploaded_file(fileinfo)
         current_df.set(df)
         fe_status.set({"status": "idle", "message": ""})
         engineered_columns.set([])
@@ -802,49 +924,43 @@ def _load_upload():
         })
 
 
-# feature engineering reactive
 @reactive.effect
 @reactive.event(input.apply_fe)
 def apply_feature_engineering():
-    df=current_df.get()
+    df = current_df.get()
     if df.empty:
         return
-    col=input.fe_column()
+    col = input.fe_column()
     if col not in df.columns:
         return
-    new_df=df.copy()
+    new_df = df.copy()
     try:
-        transformation=input.fe_transformation()
-        if transformation=="log":
-            new_col=f"log_{col}"
-            new_df[new_col]=np.log(new_df[col] + 1)
-        elif transformation=="square":
-            new_col=f"sq_{col}"
-            new_df[new_col]=new_df[col] ** 2
-        elif transformation=="bin":
-            new_col=f"bin_{col}"
-            new_df[new_col]=pd.cut(
-                new_df[col],
-                bins=input.fe_bins(),
-                labels=False).astype(float)
-        elif transformation=="standardize":
-            new_col=f"std_{col}"
-            col_std=new_df[col].std()
-            if col_std==0:
+        transformation = input.fe_transformation()
+        if transformation == "log":
+            new_col = f"log_{col}"
+            new_df[new_col] = np.log(new_df[col] + 1)
+        elif transformation == "square":
+            new_col = f"sq_{col}"
+            new_df[new_col] = new_df[col] ** 2
+        elif transformation == "bin":
+            new_col = f"bin_{col}"
+            new_df[new_col] = pd.cut(new_df[col], bins=input.fe_bins(), labels=False).astype(float)
+        elif transformation == "standardize":
+            new_col = f"std_{col}"
+            col_std = new_df[col].std()
+            if col_std == 0:
                 raise ValueError("Column has zero variance: standardization not possible.")
-            new_df[new_col]=(new_df[col] - new_df[col].mean()) / col_std
-        elif transformation=="scale":
-            new_col=f"scaled_{col}"
-            col_min=new_df[col].min()
-            col_max=new_df[col].max()
-            if col_min==col_max:
+            new_df[new_col] = (new_df[col] - new_df[col].mean()) / col_std
+        elif transformation == "scale":
+            new_col = f"scaled_{col}"
+            col_min = new_df[col].min()
+            col_max = new_df[col].max()
+            if col_min == col_max:
                 raise ValueError("Column is constant: min-max scaling not possible.")
-            new_df[new_col]=(new_df[col] - col_min) / (col_max - col_min)
+            new_df[new_col] = (new_df[col] - col_min) / (col_max - col_min)
 
-        # important: updated df
         current_df.set(new_df)
-        # message showing transformation succesful and new variable available
-        transformation_label={
+        transformation_label = {
             "log": "Log transform",
             "square": "Square",
             "bin": "Binning",
@@ -855,31 +971,27 @@ def apply_feature_engineering():
             "status": "success",
             "message": f"✓ {transformation_label} applied — new variable '{new_col}' is now available in the Visualization Controls."
         })
-        existing=engineered_columns.get()
-        # avoiding duplicate entries
-        already_exists=any(e["name"]==new_col for e in existing)
+        existing = engineered_columns.get()
+        already_exists = any(e["name"] == new_col for e in existing)
         if not already_exists:
             engineered_columns.set(existing + [{
                 "name": new_col,
                 "derived_from": col,
                 "transformation": transformation_label
             }])
-
     except Exception as e:
-        fe_status.set({"status": "error",
-                       "message": f"Error applying transformation: {e}. Please choose a different column or transformation."})
+        fe_status.set({
+            "status": "error",
+            "message": f"Error applying transformation: {e}. Please choose a different column or transformation."
+        })
         print("Feature engineering error:", e)
 
 
-# update ALL column dropdowns whenever df changes
-# push updated choices into x_var and y_var here, every time current_df changes.
 @reactive.effect
 def update_fe_columns():
-    df=current_df.get()
+    df = current_df.get()
     if not df.empty:
-        numeric=df.select_dtypes(include="number").columns.tolist()
-        all_cols=df.columns.tolist()
+        numeric = df.select_dtypes(include="number").columns.tolist()
+        all_cols = df.columns.tolist()
         ui.update_select("fe_column", choices={c: c for c in numeric})
         dropdown_choices.set({"numeric": numeric, "all": all_cols})
-
-
