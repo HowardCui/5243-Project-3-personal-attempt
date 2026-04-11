@@ -382,6 +382,14 @@ with ui.navset_tab():
                 with ui.panel_conditional("input.data_source == 'sample'"):
                     with ui.div(class_="decor-block"):
                         ui.div("Sample dataset", class_="section-label")
+                        # GA4: track upload_clicked when user selects a sample dataset
+                        ui.tags.script("""
+                            document.addEventListener('change', function(e) {
+                                if (e.target && e.target.id === 'sample_dataset' && e.target.value !== '') {
+                                    sendABEvent('ab_upload_clicked', { source_type: 'sample' });
+                                }
+                            });
+                        """)
                         ui.input_select(
                             "sample_dataset",
                             None,

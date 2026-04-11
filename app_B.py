@@ -668,16 +668,6 @@ with ui.navset_bar(
                 ui.div("Data Upload", class_="section-title")
                 with ui.div(class_="feature-block"):
                     ui.div("Upload Dataset", class_="group-title")
-
-                    # ── GA4: Track file input interaction ──────────────────
-                    ui.tags.script("""
-                        document.addEventListener('change', function(e) {
-                            if (e.target && e.target.id === 'file_upload') {
-                                sendABEvent('ab_upload_clicked', { source_type: 'upload' });
-                            }
-                        });
-                    """)
-
                     ui.input_file(
                         "file_upload",
                         "Choose a file",
@@ -686,6 +676,20 @@ with ui.navset_bar(
                     )
                 with ui.div(class_="feature-block"):
                     ui.div("Load Sample Dataset", class_="group-title")
+                    # GA4: track source_selected and upload_clicked for sample path
+                    ui.tags.script("""
+                        document.addEventListener('change', function(e) {
+                            if (e.target && e.target.id === 'sample_dataset' && e.target.value !== '') {
+                                sendABEvent('ab_source_selected', { source_type: 'sample' });
+                                sendABEvent('ab_upload_clicked', { source_type: 'sample' });
+                            }
+                        });
+                        document.addEventListener('change', function(e) {
+                            if (e.target && e.target.id === 'file_upload') {
+                                sendABEvent('ab_source_selected', { source_type: 'upload' });
+                            }
+                        });
+                    """)
                     ui.input_select(
                         "sample_dataset",
                         "Sample data",
