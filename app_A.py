@@ -14,8 +14,8 @@ import uuid
 import numpy as np
 import pandas as pd
 import pyreadr
+from shiny.express import input, render, ui  
 from shiny import reactive
-from shiny.express import input, render, ui
 import matplotlib.pyplot as plt
 
 app_dir = Path(__file__).resolve().parent
