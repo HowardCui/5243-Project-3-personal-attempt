@@ -14,7 +14,7 @@ import uuid
 import numpy as np
 import pandas as pd
 import pyreadr
-from shiny.express import input, render, ui  
+from shiny.express import input, render, ui
 from shiny import reactive
 import matplotlib.pyplot as plt
 
@@ -668,7 +668,7 @@ with ui.navset_tab():
 
 
             @render.plot
-            @reactive.event(input.generate_plot)
+            @reactive.event(lambda: input.generate_plot())
             def eda_plot():
                 df=current_df.get()
                 fig, ax=plt.subplots(figsize=(8, 5))
@@ -749,7 +749,7 @@ with ui.navset_tab():
 
 
             @render.ui
-            @reactive.event(input.generate_plot)
+            @reactive.event(lambda: input.generate_plot())
             def viz_and_completion_tracker():
                 df=current_df.get()
                 if df.empty:
@@ -882,7 +882,7 @@ with ui.navset_tab():
 # Reactive effects
 #
 @reactive.effect
-@reactive.event(input.data_source, input.sample_dataset)
+@reactive.event(lambda: input.data_source(),lambda: input.sample_dataset())
 def _load_sample():
     if input.data_source() != "sample":
         return
@@ -918,7 +918,7 @@ def _load_sample():
 
 
 @reactive.effect
-@reactive.event(input.file_upload, input.data_source)
+@reactive.event(lambda: input.file_upload(),lambda: input.data_source())
 def _load_upload():
     if input.data_source() != "upload":
         return
@@ -955,7 +955,7 @@ def _load_upload():
 
 
 @reactive.effect
-@reactive.event(input.apply_fe)
+@reactive.event(lambda: input.apply_fe())
 def apply_feature_engineering():
     df = current_df.get()
     if df.empty:
